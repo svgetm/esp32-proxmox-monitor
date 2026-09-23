@@ -12,6 +12,12 @@
 static const char *TAG = "runtime_config";
 static const char *NAMESPACE = "getlab";
 static const char *KEY = "config_v1";
+static const char *WIFI_KEY = "wifi_v1";
+
+typedef struct {
+    char ssid[33];
+    char password[65];
+} wifi_profile_t;
 
 static bool terminated(const char *value, size_t size)
 {
@@ -100,6 +106,55 @@ esp_err_t runtime_config_save(const app_runtime_config_t *config)
     return err;
 }
 
+esp_err_t runtime_config_load_wifi(app_runtime_config_t *config)
+{
+    if (!config) return ESP_ERR_INVALID_ARG;
+    runtime_config_defaults(config);
+    wifi_profile_t profile = {0};
+    size_t size = sizeof(profile);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NAMESPACE, NVS_READONLY, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_get_blob(handle, WIFI_KEY, &profile, &size);
+    nvs_close(handle);
+    if (err != ESP_OK || size != sizeof(profile) || !profile.ssid[0] ||
+        !terminated(profile.ssid, sizeof(profile.ssid)) ||
+        !terminated(profile.password, sizeof(profile.password))) return ESP_ERR_INVALID_STATE;
+    snprintf(config->wifi_ssid, sizeof(config->wifi_ssid), "%s", profile.ssid);
+    snprintf(config->wifi_password, sizeof(config->wifi_password), "%s", profile.password);
+    return ESP_OK;
+}
+
+esp_err_t runtime_config_save_wifi(const char *ssid, const char *password)
+{
+    if (!ssid || !password || !ssid[0] || strlen(ssid) > 32 || strlen(password) > 64 ||
+        (password[0] && strlen(password) < 8)) return ESP_ERR_INVALID_ARG;
+    wifi_profile_t profile = {0};
+    snprintf(profile.ssid, sizeof(profile.ssid), "%s", ssid);
+    snprintf(profile.password, sizeof(profile.password), "%s", password);
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(handle, WIFI_KEY, &profile, sizeof(profile));
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    memset(&profile, 0, sizeof(profile));
+    return err;
+}
+
+esp_err_t runtime_config_erase_proxmox(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_erase_key(handle, KEY);
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err == ESP_OK) ESP_LOGI(TAG, "Proxmox configuration erased; Wi-Fi preserved");
+    return err;
+}
+
 esp_err_t runtime_config_erase(void)
 {
     nvs_handle_t handle;
@@ -107,6 +162,8 @@ esp_err_t runtime_config_erase(void)
     if (err != ESP_OK) return err;
     err = nvs_erase_key(handle, KEY);
     if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    esp_err_t wifi_err = nvs_erase_key(handle, WIFI_KEY);
+    if (wifi_err != ESP_OK && wifi_err != ESP_ERR_NVS_NOT_FOUND) err = wifi_err;
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
     if (err == ESP_OK) ESP_LOGI(TAG, "Runtime configuration erased");
