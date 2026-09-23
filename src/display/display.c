@@ -416,6 +416,13 @@ static void draw_center_text_color(uint16_t *fb, int y, const char *text,
     draw_text_color(fb, width < W ? (W - width) / 2 : 8, y, text, scale, color);
 }
 
+static void draw_center_text_in(uint16_t *fb, int x, int width, int y,
+                                const char *text, int scale, uint16_t color)
+{
+    int label_width = text_width(text, ui_font(scale));
+    draw_text_color(fb, x + (width - label_width) / 2, y, text, scale, color);
+}
+
 static void draw_host_large(uint16_t *fb, int y, const char *host)
 {
     const lv_font_t *font = &lv_font_montserrat_36;
@@ -430,7 +437,7 @@ static void draw_host_large(uint16_t *fb, int y, const char *host)
 static const char *state_name(server_state_t state)
 {
     switch (state) {
-    case SERVER_CONFIG: return "SETUP";
+    case SERVER_CONFIG: return "BOOT";
     case SERVER_WIFI: return "WIFI";
     case SERVER_TIME: return "TIME";
     case SERVER_CONNECTING: return "API";
@@ -461,12 +468,14 @@ static void draw_screen(uint16_t *fb, ui_page_t page, const server_model_t *mode
     char line[64];
     if (!model->last_update_us) {
         draw_card(fb, 8, 42, 304, 110, 0x07ff);
-        const char *message = model->state == SERVER_CONFIG ? "SET CONFIG" :
+        const char *message = model->state == SERVER_CONFIG ? "LOAD CONFIG" :
                               model->state == SERVER_WIFI ? "CONNECT WIFI" :
                               model->state == SERVER_TIME ? "SYNC TIME" :
                               "CONNECT API";
-        draw_center_text(fb, 65, message, 3);
-        if (model->state == SERVER_WIFI && model->wifi_ssid[0]) {
+        draw_center_text(fb, model->state == SERVER_CONFIG ? 73 : 65, message, 3);
+        if (model->state == SERVER_CONFIG) {
+            draw_center_text_color(fb, 106, "DEVICE SETTINGS", 2, 0x7bef);
+        } else if (model->state == SERVER_WIFI && model->wifi_ssid[0]) {
             snprintf(line, sizeof(line), "%.24s", model->wifi_ssid);
             draw_center_text_color(fb, 106, line, 3, 0x7bef);
         } else if (model->host[0] &&
@@ -671,21 +680,124 @@ void display_show_setup_complete(void)
     send_special_screen();
 }
 
-void display_show_reset_confirmation(unsigned taps)
+void display_show_setup_method(void)
 {
     if (!panel_io || !transfer_done) return;
     xSemaphoreTake(transfer_done, portMAX_DELAY);
     fill_rect(fb, 0, 0, W, H, 0x0841);
-    draw_center_text_color(fb, 16, "RESET CONFIG?", 4, 0xfd20);
-    draw_center_text(fb, 57, "WIFI AND PROXMOX", 2);
-    draw_center_text(fb, 75, "SETTINGS WILL BE ERASED", 2);
-    fill_round_rect(fb, 18, 111, 132, 42, 6, 0x2945);
-    fill_round_rect(fb, 170, 111, 132, 42, 6, 0x7800);
-    draw_font_text(fb, 48, 121, "CANCEL", ui_font(3), 0x07ff);
-    char reset_label[16];
-    snprintf(reset_label, sizeof(reset_label), "RESET %u/5", taps > 5 ? 5 : taps);
-    int reset_x = 236 - text_width(reset_label, ui_font(3)) / 2;
-    draw_font_text(fb, reset_x, 121, reset_label, ui_font(3), 0xffff);
+    draw_center_text_color(fb, 7, "SETUP METHOD", 3, 0x07ff);
+    fill_round_rect(fb, 8, 39, 148, 119, 7, 0x18e4);
+    fill_round_rect(fb, 164, 39, 148, 119, 7, 0x18e4);
+    fill_rect(fb, 16, 47, 3, 103, 0x07e0);
+    fill_rect(fb, 172, 47, 3, 103, 0xffc0);
+    draw_center_text_in(fb, 8, 148, 52, "DEVICE", 2, 0x07e0);
+    draw_center_text_in(fb, 164, 148, 52, "ACCESS POINT", 2, 0xffc0);
+    fill_rect(fb, 27, 78, 110, 1, 0x2945);
+    fill_rect(fb, 183, 78, 110, 1, 0x2945);
+    draw_center_text_in(fb, 8, 148, 91, "SELECT WIFI", 2, 0xffff);
+    draw_center_text_in(fb, 8, 148, 115, "ON DISPLAY", 2, 0x7bef);
+    draw_center_text_in(fb, 164, 148, 91, "OPEN SETUP", 2, 0xffff);
+    draw_center_text_in(fb, 164, 148, 115, "IN BROWSER", 2, 0x7bef);
+    send_special_screen();
+}
+
+void display_show_wifi_list(const char names[][33], const int8_t *rssi, size_t count)
+{
+    if (!panel_io || !transfer_done) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_center_text_color(fb, 8, "SELECT WIFI", 3, 0x07ff);
+    for (size_t i = 0; i < count && i < 4; ++i) {
+        int y = 36 + (int)i * 30;
+        fill_round_rect(fb, 10, y, 300, 26, 5, 0x18e4);
+        char line[40];
+        snprintf(line, sizeof(line), "%.22s  %d", names[i], rssi[i]);
+        draw_text(fb, 20, y + 3, line, 2);
+    }
+    draw_center_text_color(fb, 158, "SWIPE DOWN TO RESCAN", 2, 0x7bef);
+    send_special_screen();
+}
+
+void display_show_wifi_keyboard(const char *ssid, const char *password, unsigned layout)
+{
+    if (!panel_io || !transfer_done) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    (void)ssid;
+    size_t length = strlen(password);
+    const char *visible = length > 12 ? password + length - 12 : password;
+    fill_round_rect(fb, 2, 1, 58, 31, 4, 0x2945);
+    fill_round_rect(fb, 260, 1, 58, 31, 4, 0x0640);
+    draw_text(fb, 7, 8, "CANCEL", 2);
+    draw_text(fb, 278, 8, "OK", 2);
+    int password_width = text_width(visible, ui_font(2));
+    draw_text_color(fb, 160 - password_width / 2, 8, visible, 2, 0x07ff);
+    static const char *layout_names[] = {"abc", "ABC", "123", "SYM"};
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 3; ++column) {
+            int cell_left = column * W / 3;
+            int cell_right = (column + 1) * W / 3;
+            int x = cell_left + 2;
+            int y = 35 + row * 34;
+            int width = cell_right - cell_left - 4;
+            fill_round_rect(fb, x, y, width, 31, 4, 0x2945);
+            char label[16];
+            if (row == 3 && column == 0) snprintf(label, sizeof(label), "* %s", layout_names[layout % 4]);
+            else if (row == 3 && column == 2) snprintf(label, sizeof(label), "# DEL");
+            else {
+                unsigned key = row == 3 ? 0 : (unsigned)(row * 3 + column + 1);
+                const char *group = ui_keyboard_group(layout % 4, key);
+                if (layout % 4 == 2) snprintf(label, sizeof(label), "%s", group);
+                else snprintf(label, sizeof(label), "%u %.9s", key, group);
+            }
+            int label_width = text_width(label, ui_font(2));
+            draw_text(fb, x + (width - label_width) / 2, y + 4, label, 2);
+        }
+    }
+    send_special_screen();
+}
+
+void display_show_web_setup(const char *ip)
+{
+    if (!panel_io || !transfer_done || !ip) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_card(fb, 8, 24, 304, 124, 0x07e0);
+    draw_center_text_color(fb, 46, "WIFI CONNECTED", 3, 0x07e0);
+    draw_center_text(fb, 82, "OPEN IN BROWSER", 2);
+    char url[40];
+    snprintf(url, sizeof(url), "http://%s", ip);
+    draw_center_text_color(fb, 108, url, 3, 0x07ff);
+    send_special_screen();
+}
+
+void display_show_reset_confirmation(unsigned proxmox_taps, unsigned factory_taps)
+{
+    if (!panel_io || !transfer_done) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_center_text_color(fb, 9, "CONFIGURATION", 3, 0xfd20);
+    fill_round_rect(fb, 5, 43, 98, 112, 6, 0x18e4);
+    fill_round_rect(fb, 111, 43, 98, 112, 6, 0x18e4);
+    fill_round_rect(fb, 217, 43, 98, 112, 6, 0x18e4);
+    fill_rect(fb, 15, 50, 78, 3, 0x07ff);
+    fill_rect(fb, 121, 50, 78, 3, 0xffc0);
+    fill_rect(fb, 227, 50, 78, 3, 0xf800);
+    draw_center_text_in(fb, 5, 98, 62, "CANCEL", 2, 0x07ff);
+    draw_center_text_in(fb, 111, 98, 62, "PROXMOX", 2, 0xffc0);
+    draw_center_text_in(fb, 217, 98, 62, "FACTORY", 2, 0xffff);
+    fill_rect(fb, 22, 89, 64, 1, 0x2945);
+    fill_rect(fb, 128, 89, 64, 1, 0x2945);
+    fill_rect(fb, 234, 89, 64, 1, 0x2945);
+    draw_center_text_in(fb, 5, 98, 100, "KEEP ALL", 2, 0xbdf7);
+    draw_center_text_in(fb, 111, 98, 100, "KEEP WIFI", 2, 0xbdf7);
+    draw_center_text_in(fb, 217, 98, 100, "ERASE ALL", 2, 0xbdf7);
+    draw_center_text_in(fb, 5, 98, 126, "EXIT", 3, 0x07ff);
+    char count[8];
+    snprintf(count, sizeof(count), "%u/5", proxmox_taps > 5 ? 5 : proxmox_taps);
+    draw_center_text_in(fb, 111, 98, 126, count, 3, 0xffc0);
+    snprintf(count, sizeof(count), "%u/5", factory_taps > 5 ? 5 : factory_taps);
+    draw_center_text_in(fb, 217, 98, 126, count, 3, 0xf800);
     send_special_screen();
 }
 

@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "config/app_defaults.h"
 #include "config/runtime_config.h"
 #include "esp_http_server.h"
@@ -13,6 +14,18 @@
 static const char *TAG = "setup_server";
 static httpd_handle_t server;
 static setup_saved_callback_t saved_callback;
+static bool wifi_setup;
+
+static const char wifi_html[] =
+"<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+"<title>GETLAB Wi-Fi</title><style>body{margin:0;background:#081018;color:#eef;font:16px Arial}main{max-width:520px;margin:auto;padding:24px}"
+"h1{color:#35dcff}label{display:block;margin:12px 0 5px}input{box-sizing:border-box;width:100%;padding:11px;border:1px solid #386070;border-radius:7px;background:#101d27;color:#fff}"
+"button{width:100%;margin-top:20px;padding:13px;border:0;border-radius:8px;background:#00bddd;color:#041018;font-weight:bold}small{color:#9bb}</style></head>"
+"<body><main><h1>GETLAB</h1><p>Connect the monitor to Wi-Fi</p><form method=post action=/save>"
+"<label>Wi-Fi name</label><input name=ssid maxlength=32 required autocomplete=off>"
+"<label>Wi-Fi password</label><input type=password name=password maxlength=64 autocomplete=current-password>"
+"<button type=submit>Connect</button><p><small>After restart, the display will show the address for Proxmox setup.</small></p>"
+"</form></main></body></html>";
 
 static const char setup_html[] =
 "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -21,9 +34,8 @@ static const char setup_html[] =
 "label{display:block;margin:12px 0 5px}input{box-sizing:border-box;width:100%;padding:11px;border:1px solid #386070;border-radius:7px;background:#101d27;color:#fff}"
 "button{width:100%;padding:13px;border:0;border-radius:8px;background:#00bddd;color:#041018;font-weight:bold}small{color:#9bb}</style></head>"
 "<body><main><h1>GETLAB</h1><p>Proxmox Monitor Setup</p><form method=post action=/save>"
-"<fieldset><legend>Wi-Fi</legend><label>SSID</label><input name=ssid maxlength=32 required autocomplete=off>"
-"<label>Password</label><input type=password name=wifi_password maxlength=64 autocomplete=new-password></fieldset>"
-"<fieldset><legend>Proxmox VE</legend><label>Host or IP</label><input name=host maxlength=63 required placeholder=192.168.1.10>"
+"<fieldset><legend>Proxmox VE</legend><label>Host, IP or URL</label><input name=host maxlength=63 required placeholder=192.168.1.10>"
+"<small>You can also paste a full http:// or https:// URL.</small>"
 "<label>Port</label><input type=number name=port min=1 max=65535 value=8006 required>"
 "<label>Node</label><input name=node maxlength=31 value=pve required>"
 "<label>API Token ID</label><input name=token_id maxlength=127 required placeholder='monitor@pve!display' autocomplete=off>"
@@ -109,7 +121,56 @@ static esp_err_t root_get(httpd_req_t *request)
     ESP_LOGI(TAG, "GET /");
     httpd_resp_set_type(request, "text/html; charset=utf-8");
     httpd_resp_set_hdr(request, "Cache-Control", "no-store");
-    return send_html(request, setup_html);
+    return send_html(request, wifi_setup ? wifi_html : setup_html);
+}
+
+static bool normalize_host(char *host, uint16_t *port)
+{
+    char *start = host;
+    while (*start && isspace((unsigned char)*start)) ++start;
+    if (!strncasecmp(start, "https://", 8)) start += 8;
+    else if (!strncasecmp(start, "http://", 7)) start += 7;
+    char *end = start + strlen(start);
+    while (end > start && isspace((unsigned char)end[-1])) --end;
+    char *path = strpbrk(start, "/?#");
+    if (path && path < end) end = path;
+    char *colon = NULL;
+    for (char *cursor = start; cursor < end; ++cursor)
+        if (*cursor == ':') colon = cursor;
+    if (colon) {
+        char port_text[6];
+        size_t length = (size_t)(end - colon - 1);
+        if (!length || length >= sizeof(port_text)) return false;
+        memcpy(port_text, colon + 1, length);
+        port_text[length] = 0;
+        char *port_end = NULL;
+        long parsed = strtol(port_text, &port_end, 10);
+        if (!port_end || *port_end || parsed < 1 || parsed > 65535) return false;
+        *port = (uint16_t)parsed;
+        end = colon;
+    }
+    size_t length = (size_t)(end - start);
+    if (!length || length >= 64) return false;
+    memmove(host, start, length);
+    host[length] = 0;
+    return true;
+}
+
+static esp_err_t save_wifi(httpd_req_t *request, char *body)
+{
+    char ssid[33];
+    char password[65];
+    if (!form_value(body, "ssid", ssid, sizeof(ssid)) ||
+        !form_value(body, "password", password, sizeof(password)))
+        return send_error(request, "Missing or invalid Wi-Fi field");
+    esp_err_t err = runtime_config_save_wifi(ssid, password);
+    memset(password, 0, sizeof(password));
+    if (err != ESP_OK) return send_error(request, "Wi-Fi password must be empty or 8..64 characters");
+    httpd_resp_set_type(request, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(request, "Cache-Control", "no-store");
+    esp_err_t response_err = send_html(request, success_html);
+    if (saved_callback) saved_callback();
+    return response_err;
 }
 
 static esp_err_t save_post(httpd_req_t *request)
@@ -125,12 +186,12 @@ static esp_err_t save_post(httpd_req_t *request)
         received += count;
     }
     body[received] = 0;
+    if (wifi_setup) return save_wifi(request, body);
     app_runtime_config_t config;
-    runtime_config_defaults(&config);
+    if (runtime_config_load_wifi(&config) != ESP_OK)
+        return send_error(request, "Wi-Fi profile is missing");
     char port_text[6];
-    if (!form_value(body, "ssid", config.wifi_ssid, sizeof(config.wifi_ssid)) ||
-        !form_value(body, "wifi_password", config.wifi_password, sizeof(config.wifi_password)) ||
-        !form_value(body, "host", config.proxmox_host, sizeof(config.proxmox_host)) ||
+    if (!form_value(body, "host", config.proxmox_host, sizeof(config.proxmox_host)) ||
         !form_value(body, "port", port_text, sizeof(port_text)) ||
         !form_value(body, "node", config.proxmox_node, sizeof(config.proxmox_node)) ||
         !form_value(body, "token_id", config.proxmox_token_id, sizeof(config.proxmox_token_id)) ||
@@ -141,6 +202,8 @@ static esp_err_t save_post(httpd_req_t *request)
     if (!port_text[0] || !port_end || *port_end || port < 1 || port > 65535)
         return send_error(request, "Port must be 1..65535");
     config.proxmox_port = (uint16_t)port;
+    if (!normalize_host(config.proxmox_host, &config.proxmox_port))
+        return send_error(request, "Invalid Proxmox host or URL");
     char validation_error[64];
     if (!runtime_config_validate(&config, validation_error, sizeof(validation_error)))
         return send_error(request, validation_error);
@@ -158,10 +221,11 @@ static esp_err_t save_post(httpd_req_t *request)
     return response_err;
 }
 
-esp_err_t setup_server_start(setup_saved_callback_t callback)
+static esp_err_t start_server(setup_saved_callback_t callback, bool wifi_only)
 {
     if (server) return ESP_ERR_INVALID_STATE;
     saved_callback = callback;
+    wifi_setup = wifi_only;
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.max_uri_handlers = 4;
     config.stack_size = 6144;
@@ -176,6 +240,16 @@ esp_err_t setup_server_start(setup_saved_callback_t callback)
         server = NULL;
         return err;
     }
-    ESP_LOGI(TAG, "Setup server listening on http://192.168.4.1");
+    ESP_LOGI(TAG, "Setup server started (%s)", wifi_only ? "Wi-Fi" : "Proxmox");
     return ESP_OK;
+}
+
+esp_err_t setup_server_start(setup_saved_callback_t callback)
+{
+    return start_server(callback, false);
+}
+
+esp_err_t setup_server_start_wifi(setup_saved_callback_t callback)
+{
+    return start_server(callback, true);
 }

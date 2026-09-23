@@ -13,3 +13,4 @@ typedef enum {
 const char *ui_page_name(ui_page_t page);
 ui_page_t ui_next_page(ui_page_t page);
 ui_page_t ui_prev_page(ui_page_t page);
+const char *ui_keyboard_group(unsigned layout, unsigned key);
