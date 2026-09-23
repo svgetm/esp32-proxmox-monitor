@@ -93,7 +93,22 @@ static void setup_saved(void)
     atomic_store(&setup_complete, true);
 }
 
-static void run_setup_mode(void)
+static bool choose_device_setup(void)
+{
+    display_show_setup_method();
+    touch_clear_tap_history();
+    while (1) {
+        touch_point_t point;
+        touch_gesture_t gesture = touch_poll_gesture(&point);
+        if ((gesture == TOUCH_TAP || gesture == TOUCH_DOUBLE_TAP) && point.y >= 38 && point.y < 151) {
+            ESP_LOGI(TAG, "Setup method selected: %s", point.x < 160 ? "device" : "access point");
+            return point.x < 160;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
+static void run_access_point_setup(void)
 {
     char ssid[24];
     char password[24];
@@ -101,16 +116,152 @@ static void run_setup_mode(void)
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Setup AP failed: %s", esp_err_to_name(err));
         display_show_setup("SETUP AP ERROR", "CHECK LOG");
-    } else {
-        display_show_setup(ssid, password);
-        err = setup_server_start(setup_saved);
-        if (err != ESP_OK) ESP_LOGE(TAG, "Setup server failed: %s", esp_err_to_name(err));
+        return;
     }
+    display_show_setup(ssid, password);
+    err = setup_server_start_wifi(setup_saved);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi setup server failed: %s", esp_err_to_name(err));
+        return;
+    }
+    while (!atomic_load(&setup_complete)) vTaskDelay(pdMS_TO_TICKS(100));
+    display_show_setup_complete();
+    vTaskDelay(pdMS_TO_TICKS(1500));
+    esp_restart();
+}
+
+static bool enter_wifi_credentials(app_runtime_config_t *config)
+{
+    static wifi_network_t networks[4];
+    static char names[4][33];
+    static int8_t levels[4];
+    while (1) {
+        size_t count = 0;
+        esp_err_t err = wifi_scan(networks, 4, &count);
+        if (err != ESP_OK || !count) {
+            ESP_LOGE(TAG, "Wi-Fi scan failed: %s", esp_err_to_name(err));
+            display_show_setup("NO WIFI FOUND", "SWIPE DOWN");
+        } else {
+            for (size_t i = 0; i < count; ++i) {
+                snprintf(names[i], sizeof(names[i]), "%s", networks[i].ssid);
+                levels[i] = networks[i].rssi;
+            }
+            display_show_wifi_list(names, levels, count);
+        }
+        size_t selected = count;
+        while (selected == count) {
+            touch_point_t point;
+            touch_gesture_t gesture = touch_poll_gesture(&point);
+            if ((gesture == TOUCH_TAP || gesture == TOUCH_DOUBLE_TAP) &&
+                point.y >= 36 && point.y < 156) {
+                size_t index = (point.y - 36) / 30;
+                if (index < count) selected = index;
+            } else if (gesture == TOUCH_SWIPE_DOWN) break;
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        if (selected == count) continue;
+        snprintf(config->wifi_ssid, sizeof(config->wifi_ssid), "%s", networks[selected].ssid);
+        config->wifi_password[0] = 0;
+        unsigned layout = 0;
+        int pending_key = -1;
+        unsigned pending_index = 0;
+        int64_t pending_us = 0;
+        bool cancelled = false;
+        display_show_wifi_keyboard(config->wifi_ssid, config->wifi_password, layout);
+        while (1) {
+            touch_point_t point;
+            touch_gesture_t gesture = touch_poll_gesture(&point);
+            if (gesture != TOUCH_TAP && gesture != TOUCH_DOUBLE_TAP) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                continue;
+            }
+            size_t length = strlen(config->wifi_password);
+            if (point.y < 35) {
+                pending_key = -1;
+                if (point.x < 64) { cancelled = true; break; }
+                if (point.x >= 256 && (networks[selected].open || length >= 8)) return true;
+            } else {
+                int row = (point.y - 35) / 34;
+                int column = point.x * 3 / 320;
+                if (row > 3) row = 3;
+                if (column > 2) column = 2;
+                if (row == 3 && column == 0) {
+                    layout = (layout + 1) % 4;
+                    pending_key = -1;
+                    ESP_LOGI(TAG, "Keyboard MODE at (%u,%u): layout=%u", point.x, point.y, layout);
+                } else if (row == 3 && column == 2) {
+                    if (length) config->wifi_password[length - 1] = 0;
+                    pending_key = -1;
+                    ESP_LOGI(TAG, "Keyboard DEL at (%u,%u)", point.x, point.y);
+                } else {
+                    int key = row == 3 ? 0 : row * 3 + column + 1;
+                    const char *group = ui_keyboard_group(layout, key);
+                    size_t group_length = strlen(group);
+                    int64_t now = esp_timer_get_time();
+                    if (group_length && pending_key == key && length && now - pending_us < 1000000) {
+                        pending_index = (pending_index + 1) % group_length;
+                        config->wifi_password[length - 1] = group[pending_index];
+                    } else if (group_length && length < 64) {
+                        pending_key = key;
+                        pending_index = 0;
+                        config->wifi_password[length] = group[0];
+                        config->wifi_password[length + 1] = 0;
+                    }
+                    pending_us = now;
+                    ESP_LOGI(TAG, "Keyboard key %d at (%u,%u): '%c'", key, point.x, point.y,
+                             strlen(config->wifi_password) ? config->wifi_password[strlen(config->wifi_password) - 1] : ' ');
+                }
+            }
+            display_show_wifi_keyboard(config->wifi_ssid, config->wifi_password, layout);
+        }
+        if (!cancelled) return true;
+    }
+}
+
+static void run_setup_mode(app_runtime_config_t *config)
+{
+    if (!config->wifi_ssid[0]) {
+        if (!choose_device_setup()) {
+            run_access_point_setup();
+            return;
+        }
+        if (!enter_wifi_credentials(config)) return;
+    }
+    esp_err_t err = wifi_connect_credentials(config->wifi_ssid, config->wifi_password);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi start failed: %s", esp_err_to_name(err));
+        return;
+    }
+    for (unsigned i = 0; i < 300 && !wifi_has_ip(); ++i) vTaskDelay(pdMS_TO_TICKS(100));
+    if (!wifi_has_ip()) {
+        ESP_LOGE(TAG, "Wi-Fi connection timed out");
+        display_show_setup("WIFI FAILED", "TRY AGAIN");
+        runtime_config_erase();
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        esp_restart();
+        return;
+    }
+    err = runtime_config_save_wifi(config->wifi_ssid, config->wifi_password);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Wi-Fi profile save failed: %s", esp_err_to_name(err));
+        return;
+    }
+    char ip[16];
+    if (wifi_get_ip(ip, sizeof(ip)) != ESP_OK) snprintf(ip, sizeof(ip), "DEVICE IP");
+    display_show_web_setup(ip);
+    err = setup_server_start(setup_saved);
+    if (err != ESP_OK) ESP_LOGE(TAG, "Setup server failed: %s", esp_err_to_name(err));
     while (!atomic_load(&setup_complete)) vTaskDelay(pdMS_TO_TICKS(100));
     ESP_LOGI(TAG, "Setup saved; restarting");
     display_show_setup_complete();
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();
+}
+
+static void setup_task(void *arg)
+{
+    run_setup_mode(arg);
+    vTaskDelete(NULL);
 }
 
 void app_run(void)
@@ -130,8 +281,12 @@ void app_run(void)
         ESP_LOGE(TAG, "Touch unavailable: %s", esp_err_to_name(touch_err));
     if (!configured) {
         ESP_LOGI(TAG, "No valid runtime configuration; entering setup mode");
-        run_setup_mode();
-        return;
+        if (runtime_config_load_wifi(&config) != ESP_OK) runtime_config_defaults(&config);
+        if (xTaskCreate(setup_task, "setup", 12288, &config, 5, NULL) != pdPASS) {
+            ESP_LOGE(TAG, "Could not start setup task");
+            return;
+        }
+        while (1) vTaskDelay(pdMS_TO_TICKS(1000));
     }
     err = wifi_start_sta(&config);
     if (err != ESP_OK) ESP_LOGE(TAG, "Wi-Fi start failed: %s", esp_err_to_name(err));
@@ -140,7 +295,8 @@ void app_run(void)
     ui_page_t page = UI_DASHBOARD;
     bool screen_awake = true;
     bool reset_confirmation = false;
-    unsigned reset_taps = 0;
+    unsigned proxmox_reset_taps = 0;
+    unsigned factory_reset_taps = 0;
     uint32_t rendered_version = 0;
     while (1) {
         static server_model_t model;
@@ -150,24 +306,39 @@ void app_run(void)
         touch_gesture_t gesture = touch_err == ESP_OK ? touch_poll_gesture(&point) : TOUCH_GESTURE_NONE;
         if (reset_confirmation) {
             if (gesture == TOUCH_TAP || gesture == TOUCH_DOUBLE_TAP) {
-                if (point.x < 160) {
+                if (point.x < 107) {
                     reset_confirmation = false;
-                    reset_taps = 0;
+                    proxmox_reset_taps = 0;
+                    factory_reset_taps = 0;
                     redraw = true;
-                } else {
-                    ++reset_taps;
-                    ESP_LOGI(TAG, "Configuration reset confirmation %u/5", reset_taps);
-                    if (reset_taps >= 5) {
-                        err = runtime_config_erase();
+                } else if (point.x < 214) {
+                    ++proxmox_reset_taps;
+                    ESP_LOGI(TAG, "Proxmox reset confirmation %u/5", proxmox_reset_taps);
+                    if (proxmox_reset_taps >= 5) {
+                        err = runtime_config_erase_proxmox();
                         if (err == ESP_OK) {
-                            ESP_LOGI(TAG, "Configuration reset confirmed; restarting");
+                            ESP_LOGI(TAG, "Proxmox configuration reset confirmed; restarting");
                             vTaskDelay(pdMS_TO_TICKS(500));
                             esp_restart();
                         }
-                        ESP_LOGE(TAG, "Configuration reset failed: %s", esp_err_to_name(err));
-                        reset_taps = 0;
+                        ESP_LOGE(TAG, "Proxmox configuration reset failed: %s", esp_err_to_name(err));
+                        proxmox_reset_taps = 0;
                     }
-                    display_show_reset_confirmation(reset_taps);
+                    display_show_reset_confirmation(proxmox_reset_taps, factory_reset_taps);
+                } else {
+                    ++factory_reset_taps;
+                    ESP_LOGI(TAG, "Factory reset confirmation %u/5", factory_reset_taps);
+                    if (factory_reset_taps >= 5) {
+                        err = runtime_config_erase();
+                        if (err == ESP_OK) {
+                            ESP_LOGI(TAG, "Factory reset confirmed; restarting");
+                            vTaskDelay(pdMS_TO_TICKS(500));
+                            esp_restart();
+                        }
+                        ESP_LOGE(TAG, "Factory reset failed: %s", esp_err_to_name(err));
+                        factory_reset_taps = 0;
+                    }
+                    display_show_reset_confirmation(proxmox_reset_taps, factory_reset_taps);
                 }
             }
         } else if (!screen_awake) {
@@ -178,8 +349,9 @@ void app_run(void)
             }
         } else if (gesture == TOUCH_LONG_PRESS) {
             reset_confirmation = true;
-            reset_taps = 0;
-            display_show_reset_confirmation(reset_taps);
+            proxmox_reset_taps = 0;
+            factory_reset_taps = 0;
+            display_show_reset_confirmation(0, 0);
         } else if (gesture == TOUCH_DOUBLE_TAP) {
             if (display_set_awake(false) == ESP_OK) {
                 screen_awake = false;
@@ -192,7 +364,7 @@ void app_run(void)
                      point.x, point.y, ui_page_name(page));
             redraw = true;
         } else if (gesture == TOUCH_SWIPE_UP || gesture == TOUCH_SWIPE_DOWN) {
-            display_adjust_brightness(gesture == TOUCH_SWIPE_UP ? -10 : 10);
+            display_adjust_brightness(gesture == TOUCH_SWIPE_UP ? 10 : -10);
         }
         if (redraw && screen_awake && !reset_confirmation) {
             display_show_page(page, &model);

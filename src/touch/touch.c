@@ -113,7 +113,7 @@ touch_gesture_t touch_poll_gesture(touch_point_t *point)
             ESP_LOGW(TAG, "Unmapped frame: count=%u raw=(%u,%u) INT=%d",
                      frame[1], sample.raw_x, sample.raw_y, gpio_get_level(GPIO_NUM_21));
         sample.x = TOUCH_HEIGHT - 1 - sample.raw_y;
-        sample.y = sample.raw_x;
+        sample.y = TOUCH_WIDTH - 1 - sample.raw_x;
     }
 
     int64_t now = esp_timer_get_time();
