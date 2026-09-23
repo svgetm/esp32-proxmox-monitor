@@ -143,6 +143,17 @@ touch_gesture_t touch_poll_gesture(touch_point_t *point)
                 return gesture;
             }
         }
+        if (!gesture_reported && now - press_us >= 5000000) {
+            int dx = (int)sample.x - (int)start_point.x;
+            int dy = (int)sample.y - (int)start_point.y;
+            if (dx >= -24 && dx <= 24 && dy >= -24 && dy <= 24) {
+                gesture_reported = true;
+                touch_clear_tap_history();
+                *point = sample;
+                ESP_LOGI(TAG, "long press at (%u,%u)", point->x, point->y);
+                return TOUCH_LONG_PRESS;
+            }
+        }
         return TOUCH_GESTURE_NONE;
     }
     valid_count = 0;
@@ -164,7 +175,7 @@ touch_gesture_t touch_poll_gesture(touch_point_t *point)
         touch_clear_tap_history();
         *point = last_point;
         ESP_LOGI(TAG, "swipe dx=%d dy=%d", dx, dy);
-    } else if (now - press_us <= 250000 &&
+    } else if (now - press_us <= 500000 &&
                dx >= -12 && dx <= 12 && dy >= -12 && dy <= 12) {
         int tap_dx = (int)last_point.x - (int)last_tap_point.x;
         int tap_dy = (int)last_point.y - (int)last_tap_point.y;

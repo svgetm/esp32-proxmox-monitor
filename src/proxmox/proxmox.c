@@ -5,7 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include "cJSON.h"
-#include "config/app_config.h"
+#include "config/app_defaults.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -160,10 +160,10 @@ static void parse_rrd_chunk(const char *bytes, size_t length)
     }
 }
 
-bool proxmox_configured(void)
+bool proxmox_configured(const app_runtime_config_t *config)
 {
-    return PROXMOX_HOST[0] && PROXMOX_NODE[0] && PROXMOX_TOKEN_ID[0] &&
-           PROXMOX_TOKEN_SECRET[0] && (!PROXMOX_TLS_VERIFY || PROXMOX_CA_PEM[0]);
+    return config && runtime_config_validate(config, NULL, 0) &&
+           (!PROXMOX_TLS_VERIFY || PROXMOX_CA_PEM[0]);
 }
 
 static esp_err_t on_http_event(esp_http_client_event_t *event)
@@ -180,11 +180,13 @@ static esp_err_t on_http_event(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
-static cJSON *request_data(esp_http_client_handle_t client, const char *path)
+static cJSON *request_data(esp_http_client_handle_t client,
+                           const app_runtime_config_t *config, const char *path)
 {
     char url[256];
     int length = snprintf(url, sizeof(url), "https://%s:%d/api2/json/nodes/%s/%s",
-                          PROXMOX_HOST, PROXMOX_PORT, PROXMOX_NODE, path);
+                          config->proxmox_host, config->proxmox_port,
+                          config->proxmox_node, path);
     if (length < 0 || length >= sizeof(url)) return NULL;
     response_len = 0;
     response[0] = 0;
@@ -193,7 +195,8 @@ static cJSON *request_data(esp_http_client_handle_t client, const char *path)
         ESP_LOGE(TAG, "GET %s: cannot set URL: %s", path, esp_err_to_name(err));
         return NULL;
     }
-    ESP_LOGI(TAG, "GET %s: connecting to %s:%d", path, PROXMOX_HOST, PROXMOX_PORT);
+    ESP_LOGI(TAG, "GET %s: connecting to %s:%u", path, config->proxmox_host,
+             config->proxmox_port);
     err = esp_http_client_perform(client);
     if (err != ESP_OK) {
         int tls_error = 0;
@@ -271,11 +274,13 @@ static void format_network_rate(double bytes_s, char *out, size_t size)
     else snprintf(out, size, "%.0f B/s", bytes_s);
 }
 
-static void request_network(esp_http_client_handle_t client, server_model_t *result)
+static void request_network(esp_http_client_handle_t client,
+                            const app_runtime_config_t *config, server_model_t *result)
 {
     char url[256];
     int length = snprintf(url, sizeof(url), "https://%s:%d/api2/json/nodes/%s/rrddata?timeframe=hour&cf=AVERAGE",
-                          PROXMOX_HOST, PROXMOX_PORT, PROXMOX_NODE);
+                          config->proxmox_host, config->proxmox_port,
+                          config->proxmox_node);
     result->net_available = false;
     result->net_rx_available = false;
     result->net_tx_available = false;
@@ -329,17 +334,18 @@ static void request_network(esp_http_client_handle_t client, server_model_t *res
              (long long)rrd.selected_time, rx_raw, tx_raw, rx_rate, tx_rate);
 }
 
-esp_err_t proxmox_fetch(server_model_t *result, bool include_network)
+esp_err_t proxmox_fetch(const app_runtime_config_t *runtime, server_model_t *result,
+                        bool include_network)
 {
-    if (!result || !proxmox_configured()) return ESP_ERR_INVALID_STATE;
+    if (!result || !proxmox_configured(runtime)) return ESP_ERR_INVALID_STATE;
     char auth[512];
     int len = snprintf(auth, sizeof(auth), "PVEAPIToken=%s=%s",
-                       PROXMOX_TOKEN_ID, PROXMOX_TOKEN_SECRET);
+                       runtime->proxmox_token_id, runtime->proxmox_token_secret);
     if (len < 0 || len >= sizeof(auth)) return ESP_ERR_INVALID_SIZE;
     esp_http_client_config_t config = {
-        .host = PROXMOX_HOST,
+        .host = runtime->proxmox_host,
         .path = "/",
-        .port = PROXMOX_PORT,
+        .port = runtime->proxmox_port,
         .transport_type = HTTP_TRANSPORT_OVER_SSL,
         .cert_pem = PROXMOX_TLS_VERIFY ? PROXMOX_CA_PEM : NULL,
         .common_name = PROXMOX_TLS_VERIFY && PROXMOX_CERT_NAME[0] ? PROXMOX_CERT_NAME : NULL,
@@ -359,26 +365,26 @@ esp_err_t proxmox_fetch(server_model_t *result, bool include_network)
     err = esp_http_client_set_header(client, "Accept", "application/json");
     if (err != ESP_OK) goto done;
     int64_t started = esp_timer_get_time();
-    cJSON *data = request_data(client, "status");
+    cJSON *data = request_data(client, runtime, "status");
     if (!data) { err = ESP_FAIL; goto done; }
     bool valid = parse_status(data, result);
     cJSON_Delete(data);
     if (!valid) { ESP_LOGW(TAG, "Missing node status fields"); err = ESP_FAIL; goto done; }
 
-    data = request_data(client, "qemu");
+    data = request_data(client, runtime, "qemu");
     if (!data) { err = ESP_FAIL; goto done; }
     valid = parse_guests(data, &result->vm_total, &result->vm_running);
     cJSON_Delete(data);
     if (!valid) { err = ESP_FAIL; goto done; }
 
-    data = request_data(client, "lxc");
+    data = request_data(client, runtime, "lxc");
     if (!data) { err = ESP_FAIL; goto done; }
     valid = parse_guests(data, &result->ct_total, &result->ct_running);
     cJSON_Delete(data);
     if (!valid) { err = ESP_FAIL; goto done; }
 
     if (include_network) {
-        request_network(client, result);
+        request_network(client, runtime, result);
     }
     result->api_latency_ms = (int)((esp_timer_get_time() - started) / 1000);
     err = ESP_OK;
