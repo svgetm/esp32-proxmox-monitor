@@ -466,9 +466,13 @@ static void draw_screen(uint16_t *fb, ui_page_t page, const server_model_t *mode
                               model->state == SERVER_TIME ? "SYNC TIME" :
                               "CONNECT API";
         draw_center_text(fb, 65, message, 3);
-        if (model->host[0] && model->state != SERVER_WIFI) {
+        if (model->state == SERVER_WIFI && model->wifi_ssid[0]) {
+            snprintf(line, sizeof(line), "%.24s", model->wifi_ssid);
+            draw_center_text_color(fb, 106, line, 3, 0x7bef);
+        } else if (model->host[0] &&
+            (model->state == SERVER_CONNECTING || model->state == SERVER_OFFLINE)) {
             snprintf(line, sizeof(line), "%.16s", model->host);
-            draw_center_text(fb, 107, line, 3);
+            draw_center_text_color(fb, 106, line, 3, 0x7bef);
         }
     } else if (page == UI_DASHBOARD) {
         draw_card(fb, 8, 42, 304, 110, 0x07ff);
@@ -590,7 +594,7 @@ void display_show_page(ui_page_t page, const server_model_t *model)
         lv_chart_set_next_value(ram_chart, ram_series, ram);
         chart_version = model->version;
     }
-    if (charts_ready && page == UI_CPU) {
+    if (model->last_update_us && charts_ready && page == UI_CPU) {
         char value[16];
         snprintf(value, sizeof(value), "%.0f%%", model->cpu_percent);
         lv_label_set_text(cpu_value, value);
@@ -598,25 +602,27 @@ void display_show_page(ui_page_t page, const server_model_t *model)
         snprintf(value, sizeof(value), "%.0f%%", ram);
         lv_label_set_text(ram_value, value);
     }
-    if (storage_text_ready && page == UI_STORAGE) {
+    if (model->last_update_us && storage_text_ready && page == UI_STORAGE) {
         double used = model->root_total ?
                       100.0 * model->root_used / model->root_total : 0;
         char value[16];
         snprintf(value, sizeof(value), "%.0f%%", used);
         lv_label_set_text(storage_value, value);
     }
-    if (network_chart_ready && page == UI_NETWORK && model->net_history_count)
+    if (model->last_update_us && network_chart_ready && page == UI_NETWORK &&
+        model->net_history_count)
         update_network_chart(model);
     draw_screen(fb, page, model);
-    if (charts_ready && page == UI_CPU) {
+    if (model->last_update_us && charts_ready && page == UI_CPU) {
         lv_obj_invalidate(lv_display_get_screen_active(chart_display));
         lv_refr_now(chart_display);
     }
-    if (storage_text_ready && page == UI_STORAGE) {
+    if (model->last_update_us && storage_text_ready && page == UI_STORAGE) {
         lv_obj_invalidate(lv_display_get_screen_active(storage_display));
         lv_refr_now(storage_display);
     }
-    if (network_chart_ready && page == UI_NETWORK && model->net_history_count) {
+    if (model->last_update_us && network_chart_ready && page == UI_NETWORK &&
+        model->net_history_count) {
         lv_obj_invalidate(lv_display_get_screen_active(network_display));
         lv_refr_now(network_display);
     }
@@ -870,7 +876,7 @@ void display_init(void)
     display_awake = true;
     xSemaphoreGive(transfer_done);
     charts_init();
-    server_model_t initial;
+    static server_model_t initial;
     server_model_get(&initial);
     display_show_page(UI_DASHBOARD, &initial);
     ESP_LOGI(TAG, "JD9853 320x172 landscape UI ready");

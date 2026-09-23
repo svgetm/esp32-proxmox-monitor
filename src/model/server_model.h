@@ -21,6 +21,7 @@ typedef struct {
     server_state_t state;
     char node[32];
     char host[64];
+    char wifi_ssid[33];
     char ip[16];
     float cpu_percent;
     uint64_t ram_used;
