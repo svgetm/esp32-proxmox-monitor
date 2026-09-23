@@ -837,6 +837,20 @@ esp_err_t display_set_awake(bool awake)
     return err;
 }
 
+void display_prepare_restart(void)
+{
+    if (backlight_ready) set_backlight_duty(0);
+    if (panel_io) {
+        if (transfer_done) xSemaphoreTake(transfer_done, pdMS_TO_TICKS(500));
+        esp_lcd_panel_io_tx_param(panel_io, 0x28, NULL, 0);
+        esp_lcd_panel_io_tx_param(panel_io, 0x10, NULL, 0);
+        vTaskDelay(pdMS_TO_TICKS(120));
+    }
+    gpio_set_level(GPIO_NUM_22, 0);
+    vTaskDelay(pdMS_TO_TICKS(20));
+    ESP_LOGI(TAG, "LCD prepared for restart");
+}
+
 int display_adjust_brightness(int delta_percent)
 {
     if (!backlight_ready) return brightness_percent;
@@ -975,9 +989,9 @@ void display_init(void)
     };
     CHECK("LCD reset GPIO", gpio_config(&reset_gpio));
     CHECK("LCD reset low", gpio_set_level(GPIO_NUM_22, 0));
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(20));
     CHECK("LCD reset high", gpio_set_level(GPIO_NUM_22, 1));
-    vTaskDelay(pdMS_TO_TICKS(10));
+    vTaskDelay(pdMS_TO_TICKS(120));
     CHECK("JD9853 init", init_jd9853(io));
 
     CHECK("column window", esp_lcd_panel_io_tx_param(io, 0x2A,

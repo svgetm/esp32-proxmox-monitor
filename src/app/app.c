@@ -93,6 +93,12 @@ static void setup_saved(void)
     atomic_store(&setup_complete, true);
 }
 
+static void restart_device(void)
+{
+    display_prepare_restart();
+    esp_restart();
+}
+
 static bool choose_device_setup(void)
 {
     display_show_setup_method();
@@ -127,7 +133,7 @@ static void run_access_point_setup(void)
     while (!atomic_load(&setup_complete)) vTaskDelay(pdMS_TO_TICKS(100));
     display_show_setup_complete();
     vTaskDelay(pdMS_TO_TICKS(1500));
-    esp_restart();
+    restart_device();
 }
 
 static bool enter_wifi_credentials(app_runtime_config_t *config)
@@ -238,7 +244,7 @@ static void run_setup_mode(app_runtime_config_t *config)
         display_show_setup("WIFI FAILED", "TRY AGAIN");
         runtime_config_erase();
         vTaskDelay(pdMS_TO_TICKS(2000));
-        esp_restart();
+        restart_device();
         return;
     }
     err = runtime_config_save_wifi(config->wifi_ssid, config->wifi_password);
@@ -255,7 +261,7 @@ static void run_setup_mode(app_runtime_config_t *config)
     ESP_LOGI(TAG, "Setup saved; restarting");
     display_show_setup_complete();
     vTaskDelay(pdMS_TO_TICKS(1500));
-    esp_restart();
+    restart_device();
 }
 
 static void setup_task(void *arg)
@@ -319,7 +325,7 @@ void app_run(void)
                         if (err == ESP_OK) {
                             ESP_LOGI(TAG, "Proxmox configuration reset confirmed; restarting");
                             vTaskDelay(pdMS_TO_TICKS(500));
-                            esp_restart();
+                            restart_device();
                         }
                         ESP_LOGE(TAG, "Proxmox configuration reset failed: %s", esp_err_to_name(err));
                         proxmox_reset_taps = 0;
@@ -333,7 +339,7 @@ void app_run(void)
                         if (err == ESP_OK) {
                             ESP_LOGI(TAG, "Factory reset confirmed; restarting");
                             vTaskDelay(pdMS_TO_TICKS(500));
-                            esp_restart();
+                            restart_device();
                         }
                         ESP_LOGE(TAG, "Factory reset failed: %s", esp_err_to_name(err));
                         factory_reset_taps = 0;
