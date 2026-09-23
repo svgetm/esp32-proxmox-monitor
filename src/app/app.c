@@ -33,6 +33,7 @@ static void network_task(void *arg)
         ESP_LOGW(TAG, "Proxmox TLS certificate verification is DISABLED (development mode)");
     snprintf(model.node, sizeof(model.node), "%s", config->proxmox_node);
     snprintf(model.host, sizeof(model.host), "%s", config->proxmox_host);
+    snprintf(model.wifi_ssid, sizeof(model.wifi_ssid), "%s", config->wifi_ssid);
     esp_sntp_config_t ntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(APP_NTP_SERVER);
     esp_err_t err = esp_netif_sntp_init(&ntp);
     if (err != ESP_OK) ESP_LOGW(TAG, "SNTP init: %s", esp_err_to_name(err));
@@ -120,7 +121,7 @@ void app_run(void)
         ESP_LOGE(TAG, "Cannot continue without NVS");
         return;
     }
-    app_runtime_config_t config;
+    static app_runtime_config_t config;
     bool configured = runtime_config_load(&config) == ESP_OK;
     server_model_init();
     display_init();
@@ -142,7 +143,7 @@ void app_run(void)
     unsigned reset_taps = 0;
     uint32_t rendered_version = 0;
     while (1) {
-        server_model_t model;
+        static server_model_t model;
         server_model_get(&model);
         bool redraw = model.version != rendered_version;
         touch_point_t point;
