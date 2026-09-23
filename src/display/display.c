@@ -466,7 +466,7 @@ static void draw_screen(uint16_t *fb, ui_page_t page, const server_model_t *mode
                               model->state == SERVER_TIME ? "SYNC TIME" :
                               "CONNECT API";
         draw_center_text(fb, 65, message, 3);
-        if (model->host[0]) {
+        if (model->host[0] && model->state != SERVER_WIFI) {
             snprintf(line, sizeof(line), "%.16s", model->host);
             draw_center_text(fb, 107, line, 3);
         }
@@ -625,6 +625,62 @@ void display_show_page(ui_page_t page, const server_model_t *model)
         ESP_LOGE(TAG, "Page transfer failed: %s", esp_err_to_name(err));
         xSemaphoreGive(transfer_done);
     }
+}
+
+static void send_special_screen(void)
+{
+    esp_err_t err = esp_lcd_panel_io_tx_color(panel_io, 0x2C, fb, sizeof(fb));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Screen transfer failed: %s", esp_err_to_name(err));
+        xSemaphoreGive(transfer_done);
+    }
+}
+
+void display_show_setup(const char *ssid, const char *password)
+{
+    if (!panel_io || !transfer_done || !ssid || !password) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_page_icon(fb, UI_NETWORK, 18, 13, 0x07ff);
+    draw_text_color(fb, 43, 10, "GETLAB SETUP", 3, 0xffff);
+    draw_card(fb, 8, 40, 304, 108, 0x07ff);
+    draw_text_color(fb, 22, 45, "CONNECT TO", 2, 0x7bef);
+    draw_center_text_color(fb, 61, ssid, 3, 0x07ff);
+    draw_text_color(fb, 22, 85, "PASSWORD", 2, 0x7bef);
+    draw_center_text_color(fb, 98, password, 3, 0xffff);
+    fill_rect(fb, 20, 122, 280, 1, 0x2945);
+    draw_center_text_color(fb, 125, "OPEN 192.168.4.1", 3, 0x07e0);
+    draw_center_text(fb, 154, "WAITING FOR SETUP", 2);
+    send_special_screen();
+}
+
+void display_show_setup_complete(void)
+{
+    if (!panel_io || !transfer_done) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_card(fb, 8, 24, 304, 124, 0x07e0);
+    draw_center_text_color(fb, 53, "SETUP COMPLETE", 4, 0x07e0);
+    draw_center_text(fb, 100, "RESTARTING", 3);
+    send_special_screen();
+}
+
+void display_show_reset_confirmation(unsigned taps)
+{
+    if (!panel_io || !transfer_done) return;
+    xSemaphoreTake(transfer_done, portMAX_DELAY);
+    fill_rect(fb, 0, 0, W, H, 0x0841);
+    draw_center_text_color(fb, 16, "RESET CONFIG?", 4, 0xfd20);
+    draw_center_text(fb, 57, "WIFI AND PROXMOX", 2);
+    draw_center_text(fb, 75, "SETTINGS WILL BE ERASED", 2);
+    fill_round_rect(fb, 18, 111, 132, 42, 6, 0x2945);
+    fill_round_rect(fb, 170, 111, 132, 42, 6, 0x7800);
+    draw_font_text(fb, 48, 121, "CANCEL", ui_font(3), 0x07ff);
+    char reset_label[16];
+    snprintf(reset_label, sizeof(reset_label), "RESET %u/5", taps > 5 ? 5 : taps);
+    int reset_x = 236 - text_width(reset_label, ui_font(3)) / 2;
+    draw_font_text(fb, reset_x, 121, reset_label, ui_font(3), 0xffff);
+    send_special_screen();
 }
 
 static esp_err_t set_backlight_duty(uint32_t duty)

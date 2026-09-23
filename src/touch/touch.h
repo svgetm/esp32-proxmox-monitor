@@ -19,6 +19,7 @@ typedef enum {
     TOUCH_SWIPE_DOWN,
     TOUCH_TAP,
     TOUCH_DOUBLE_TAP,
+    TOUCH_LONG_PRESS,
 } touch_gesture_t;
 
 esp_err_t touch_init(void);
