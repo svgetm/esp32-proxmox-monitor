@@ -1,11 +1,23 @@
 **English** · [Русский](README.ru.md)
 
-# ESP32 Proxmox Monitor
+<h1 align="center">ESP32 Proxmox Monitor</h1>
 
-[![ESP32-C6](https://img.shields.io/badge/ESP32--C6-8MB-21587d)](platformio.ini)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.3-b83232)](dependencies.lock)
-[![LVGL](https://img.shields.io/badge/LVGL-9.2.0-3463a3)](src/idf_component.yml)
-[![License](https://img.shields.io/badge/license-Apache_2.0-287751)](LICENSE)
+<p align="center">
+  <a href="platformio.ini"><img src="https://img.shields.io/badge/ESP32--C6-8MB-21587d" alt="ESP32-C6"></a>
+  <a href="dependencies.lock"><img src="https://img.shields.io/badge/ESP--IDF-5.5.3-b83232" alt="ESP-IDF"></a>
+  <a href="src/idf_component.yml"><img src="https://img.shields.io/badge/LVGL-9.2.0-3463a3" alt="LVGL"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-287751" alt="License"></a>
+  <a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest"><img src="https://img.shields.io/github/v/release/svgetm/esp32-proxmox-monitor" alt="Latest release"></a>
+  <a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest"><img src="https://img.shields.io/github/downloads/svgetm/esp32-proxmox-monitor/total" alt="Total release downloads"></a>
+</p>
+
+<p align="center">
+  <a href="screenshots/cover.webp"><img src="screenshots/cover.webp" width="700" alt="ESP32 Proxmox Monitor on the Waveshare touchscreen"></a>
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest">Download the latest firmware</a></strong>
+</p>
 
 A touchscreen dashboard for one Proxmox VE node, built with ESP-IDF and PlatformIO for the Waveshare ESP32-C6-Touch-LCD-1.47.
 
@@ -17,6 +29,21 @@ I wanted a display on my own server like the one on the QNAP TVS-h874. My server
 - Configure the board without rebuilding the firmware. Settings persist in NVS across restarts.
 - Turn off the display while the board keeps polling the API.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="33%"><strong>GETLAB</strong><br><a href="screenshots/overview.webp"><img src="screenshots/overview.webp" width="100%" alt="Proxmox host and node name"></a></td>
+    <td align="center" width="33%"><strong>SYSTEM</strong><br><a href="screenshots/system.webp"><img src="screenshots/system.webp" width="100%" alt="CPU and RAM usage charts"></a></td>
+    <td align="center" width="33%"><strong>STORAGE</strong><br><a href="screenshots/storage.webp"><img src="screenshots/storage.webp" width="100%" alt="Root filesystem usage"></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><strong>GUESTS</strong><br><a href="screenshots/guests.webp"><img src="screenshots/guests.webp" width="100%" alt="Running and total virtual machines and containers"></a></td>
+    <td align="center" width="33%"><strong>NETWORK</strong><br><a href="screenshots/network.webp"><img src="screenshots/network.webp" width="100%" alt="Receive and transmit rates with an hourly traffic graph"></a></td>
+    <td align="center" width="33%"><strong>DEVICE</strong><br><a href="screenshots/device.webp"><img src="screenshots/device.webp" width="100%" alt="Board IP address, Wi-Fi signal and API response time"></a></td>
+  </tr>
+</table>
+
 ## Hardware
 
 - Waveshare **ESP32-C6-Touch-LCD-1.47**, 8 MB flash, JD9853 LCD (320 × 172 landscape), AXS5106L touch controller.
@@ -24,7 +51,7 @@ I wanted a display on my own server like the one on the QNAP TVS-h874. My server
 
 ## Install a release over USB
 
-Download the merged `.bin` from [GitHub Releases](https://github.com/svgetm/esp32-proxmox-monitor/releases/latest) once the first release is available. Until then, build from source. Connect the board and run these PowerShell commands in the download directory with Python installed.
+Download the merged image from [GitHub Releases](https://github.com/svgetm/esp32-proxmox-monitor/releases/latest) (`proxmox-monitor-v1.1.1.bin` for v1.1.1). Connect the board over USB and run these commands in PowerShell from the download directory. Python is required.
 
 **Flashing the merged image overwrites settings.** It spans the NVS partition. Use `0x0` only for this full image. Have your network details and token ready.
 
@@ -72,6 +99,10 @@ The board waits five seconds between polling cycles. It requests network history
 
 ## Reconfigure or reset
 
+<p align="center">
+  <a href="screenshots/configuration.webp"><img src="screenshots/configuration.webp" width="500" alt="Reset options for Proxmox settings or all device settings"></a>
+</p>
+
 Hold still on a monitoring screen for five seconds. Tap **CANCEL** to exit, or tap one of these buttons five times to restart with the selected settings cleared.
 
 - **PROXMOX** keeps Wi-Fi and reopens the LAN setup page for a new server or token.
@@ -94,10 +125,10 @@ A normal PlatformIO upload leaves NVS intact with the current [partition layout]
 pio device monitor --port $port --baud 115200 --dtr 1 --rts 0
 ```
 
-To build a full USB image on Windows, run the [release script](scripts/build-release.ps1). The example version names the file `dist/proxmox-monitor-v1.0.0.bin`. It does not set the firmware version.
+To build a full USB image on Windows, run the [release script](scripts/build-release.ps1). The example version names the file `dist/proxmox-monitor-v1.1.1.bin`. It does not set the firmware version.
 
 ```powershell
-./scripts/build-release.ps1 -Version 1.0.0
+./scripts/build-release.ps1 -Version 1.1.1
 ```
 
 The script cleans and rebuilds the project, checks the chip, 8 MB flash and starting offset, then merges the bootloader, partition table and application using `flasher_args.json`.

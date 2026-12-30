@@ -1,11 +1,23 @@
 [English](README.md) · **Русский**
 
-# ESP32 Proxmox Monitor
+<h1 align="center">ESP32 Proxmox Monitor</h1>
 
-[![ESP32-C6](https://img.shields.io/badge/ESP32--C6-8MB-21587d)](platformio.ini)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-5.5.3-b83232)](dependencies.lock)
-[![LVGL](https://img.shields.io/badge/LVGL-9.2.0-3463a3)](src/idf_component.yml)
-[![License](https://img.shields.io/badge/license-Apache_2.0-287751)](LICENSE)
+<p align="center">
+  <a href="platformio.ini"><img src="https://img.shields.io/badge/ESP32--C6-8MB-21587d" alt="ESP32-C6"></a>
+  <a href="dependencies.lock"><img src="https://img.shields.io/badge/ESP--IDF-5.5.3-b83232" alt="ESP-IDF"></a>
+  <a href="src/idf_component.yml"><img src="https://img.shields.io/badge/LVGL-9.2.0-3463a3" alt="LVGL"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache_2.0-287751" alt="License"></a>
+  <a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest"><img src="https://img.shields.io/github/v/release/svgetm/esp32-proxmox-monitor" alt="Последний релиз"></a>
+  <a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest"><img src="https://img.shields.io/github/downloads/svgetm/esp32-proxmox-monitor/total" alt="Всего скачиваний релизов"></a>
+</p>
+
+<p align="center">
+  <a href="screenshots/cover.webp"><img src="screenshots/cover.webp" width="700" alt="ESP32 Proxmox Monitor на сенсорном дисплее Waveshare"></a>
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/svgetm/esp32-proxmox-monitor/releases/latest">Скачать последнюю прошивку</a></strong>
+</p>
 
 Сенсорная панель для мониторинга одного узла Proxmox VE на плате Waveshare ESP32-C6-Touch-LCD-1.47. Прошивка написана на C с использованием ESP-IDF и собирается через PlatformIO.
 
@@ -17,6 +29,21 @@
 - Настройка без пересборки прошивки. Параметры сохраняются в NVS и переживают перезагрузку.
 - Опрос API продолжается при выключенном экране.
 
+## Фотографии устройства
+
+<table>
+  <tr>
+    <td align="center" width="33%"><strong>GETLAB</strong><br><a href="screenshots/overview.webp"><img src="screenshots/overview.webp" width="100%" alt="Адрес сервера и имя узла Proxmox"></a></td>
+    <td align="center" width="33%"><strong>SYSTEM</strong><br><a href="screenshots/system.webp"><img src="screenshots/system.webp" width="100%" alt="Графики загрузки процессора и использования оперативной памяти"></a></td>
+    <td align="center" width="33%"><strong>STORAGE</strong><br><a href="screenshots/storage.webp"><img src="screenshots/storage.webp" width="100%" alt="Занятое место в корневой файловой системе"></a></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><strong>GUESTS</strong><br><a href="screenshots/guests.webp"><img src="screenshots/guests.webp" width="100%" alt="Число запущенных и общее число виртуальных машин и контейнеров"></a></td>
+    <td align="center" width="33%"><strong>NETWORK</strong><br><a href="screenshots/network.webp"><img src="screenshots/network.webp" width="100%" alt="Скорости приёма и передачи данных с графиком за час"></a></td>
+    <td align="center" width="33%"><strong>DEVICE</strong><br><a href="screenshots/device.webp"><img src="screenshots/device.webp" width="100%" alt="IP-адрес платы, уровень сигнала Wi-Fi и время опроса API"></a></td>
+  </tr>
+</table>
+
 ## Оборудование
 
 - Waveshare **ESP32-C6-Touch-LCD-1.47** с 8 МБ flash, дисплеем JD9853 (320 × 172 в альбомной ориентации) и сенсорным контроллером AXS5106L.
@@ -24,7 +51,7 @@
 
 ## Установка готовой прошивки по USB
 
-После первого выпуска скачайте объединённый образ `.bin` из [GitHub Releases](https://github.com/svgetm/esp32-proxmox-monitor/releases/latest). До этого прошивку можно собрать самостоятельно. Подключите плату и выполните команды в PowerShell из каталога загрузки. Понадобится Python.
+Скачайте объединённый образ из [GitHub Releases](https://github.com/svgetm/esp32-proxmox-monitor/releases/latest) (для v1.1.1 — `proxmox-monitor-v1.1.1.bin`). Подключите плату по USB и выполните команды в PowerShell из каталога загрузки. Понадобится Python.
 
 **Запись полного образа стирает настройки.** Образ перекрывает раздел NVS. Адрес `0x0` используйте только для объединённого образа. Заранее подготовьте данные сети и токен.
 
@@ -72,6 +99,10 @@ python -m esptool --chip esp32c6 --port $port write_flash 0x0 "$image"
 
 ## Повторная настройка и сброс
 
+<p align="center">
+  <a href="screenshots/configuration.webp"><img src="screenshots/configuration.webp" width="500" alt="Выбор сброса настроек Proxmox или всех настроек устройства"></a>
+</p>
+
 Удерживайте палец неподвижно на экране мониторинга пять секунд. Нажмите **CANCEL** для выхода или пять раз коснитесь одной из двух кнопок. Плата удалит выбранные настройки и перезапустится.
 
 - **PROXMOX** сохраняет Wi-Fi и снова открывает в локальной сети страницу настройки сервера и токена.
@@ -94,10 +125,10 @@ pio run -t upload --upload-port $port
 pio device monitor --port $port --baud 115200 --dtr 1 --rts 0
 ```
 
-Чтобы собрать полный USB-образ в Windows, запустите [скрипт сборки](scripts/build-release.ps1). В примере версия задаёт имя файла `dist/proxmox-monitor-v1.0.0.bin` и не меняет версию прошивки.
+Чтобы собрать полный USB-образ в Windows, запустите [скрипт сборки](scripts/build-release.ps1). В примере версия задаёт имя файла `dist/proxmox-monitor-v1.1.1.bin` и не меняет версию прошивки.
 
 ```powershell
-./scripts/build-release.ps1 -Version 1.0.0
+./scripts/build-release.ps1 -Version 1.1.1
 ```
 
 Скрипт очищает и пересобирает проект, проверяет тип чипа, объём flash 8 МБ и начальный адрес, затем объединяет загрузчик, таблицу разделов и приложение по данным `flasher_args.json`.
